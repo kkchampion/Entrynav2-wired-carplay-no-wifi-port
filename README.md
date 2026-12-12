@@ -10,6 +10,8 @@ authors (see [Credits](#credits)). Our changes to it are also offered upstream a
 [#1](https://github.com/deathwalker80/entry-carplay/pull/1) and
 [#2](https://github.com/deathwalker80/entry-carplay/pull/2).
 
+[![Buy me a coffee](https://img.shields.io/badge/Ko--fi-buy%20me%20a%20coffee-ff5e5b?logo=ko-fi&logoColor=white)](https://ko-fi.com/zukica)
+
 > **Warning.** This changes software on a car's head unit. It worked on one car. You need root SSH on the unit,
 > and you do this at your own risk. Never use the screen while driving in ways the law forbids.
 
@@ -160,6 +162,10 @@ What ends up on the unit: `/opt/entry-carplay/` (program, supervisor, forwarder)
   (PolyForm Noncommercial 1.0.0): the MOST HUD forwarder and guidance parser.
 - **[shilapi/xcertplay](https://github.com/shilapi/xcertplay)** (GPL-3.0): the protocol reference for our first own host.
 - **[Jiraiya43/EntryNav2-Android-Auto](https://github.com/Jiraiya43/EntryNav2-Android-Auto)** and [CallMeLewis/AA-EntryNav](https://github.com/CallMeLewis/AA-EntryNav): documentation of the EntryNav2 display, touch, knob and audio routes.
+
+## Support
+
+If this helped you, you can [buy me a coffee on Ko-fi](https://ko-fi.com/zukica). ☕
 
 ## License
 
