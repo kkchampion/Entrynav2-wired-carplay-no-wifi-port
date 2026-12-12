@@ -139,7 +139,7 @@ What ends up on the unit: `/opt/entry-carplay/` (program, supervisor, forwarder)
 - **Waze** sends guidance only while it is visible on the CarPlay screen.
 - The unit restarted once during the early tone tests and once about an hour after the plugin install; neither was
   reproduced and the cause is unknown.
-- Reverse gear value `2` is taken from an F20; other cars may differ (the plugin logs the raw CDS values to
+- Reverse gear value `2` comes from the Android Auto project (an F20) and works on our F48; other cars may differ (the plugin logs the raw CDS values to
   `app.log` when `/var/local/data/EntryCarPlay/maintenance` exists).
 
 ## Tools that helped
