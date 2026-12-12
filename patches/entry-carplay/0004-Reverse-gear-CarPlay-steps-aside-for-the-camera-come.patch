@@ -1,0 +1,215 @@
+From 938615f00a0cacb66c98e0e72cdee47db1c0465a Mon Sep 17 00:00:00 2001
+From: Ahmed Zukic <ahmed.zukic@kkc.ba>
+Date: Sat, 12 Dec 2026 15:06:36 +0100
+Subject: [PATCH 4/5] Reverse gear: CarPlay steps aside for the camera, comes
+ back above 12 km/h
+
+The iDrive plugin follows CDS driving.gear and driving.speedActual. In reverse
+it writes "reverse" to the control FIFO: entry_carplay hides CarPlay's picture,
+touch and controller so iDrive's camera / PDC has the screen, without telling
+the iPhone (music and the stream go on). Out of reverse, once the car is faster
+than 12 km/h (as iDrive closes its own camera), "drive" brings CarPlay back,
+only if reverse was what hid it. The plugin does not open the menu when
+CarPlay leaves the screen because of reverse.
+
+Tried in a car (2020 software, 1280x480): camera in reverse, CarPlay back
+after driving off.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ hmiapp/cp_app.cpp | 91 +++++++++++++++++++++++++++++++++++++++++++----
+ src/cp_ui.c       | 15 +++++++-
+ 2 files changed, 98 insertions(+), 8 deletions(-)
+
+diff --git a/hmiapp/cp_app.cpp b/hmiapp/cp_app.cpp
+index 126b733..50ba2d0 100644
+--- a/hmiapp/cp_app.cpp
++++ b/hmiapp/cp_app.cpp
+@@ -18,6 +18,7 @@
+ #include <fcntl.h>
+ #include <stdint.h>
+ #include <stdio.h>
++#include <stdlib.h>
+ #include <string.h>
+ #include <sys/stat.h>
+ #include <time.h>
+@@ -99,16 +100,18 @@ bool connected(const char* state) {
+     return !strcmp(state, "shown") || !strcmp(state, "hidden");
+ }
+ 
+-// "show" to the service's FIFO, without waiting: false when no session reads it.
+-bool sendShow() {
++// A command line ("show", "reverse", "drive") to the service's FIFO, without waiting: false when no session reads it.
++bool sendCommand(const char* cmd) {
+     int fd = open(contract::kControl, O_WRONLY | O_NONBLOCK | O_CLOEXEC);
+     if (fd < 0) {
+-        alog("show: no CarPlay session to tell (%s, errno %d)", contract::kControl, errno);
++        alog("%s: no CarPlay session to tell (%s, errno %d)", cmd, contract::kControl, errno);
+         return false;
+     }
+-    ssize_t w = write(fd, "show\n", 5);
++    char line[16];
++    const int n = snprintf(line, sizeof(line), "%s\n", cmd);
++    ssize_t w = write(fd, line, n);
+     close(fd);
+-    return w == 5;
++    return w == n;
+ }
+ 
+ void writeSetting(const char* path, const char* content) {
+@@ -183,7 +186,7 @@ void showMenu(bmw::PluginApp* app, const char* state) {
+ 
+ // CarPlay on the screen: iDrive on the blank page under it.
+ void showCarPlay(bmw::PluginApp* app, const char* why) {
+-    const bool told = sendShow();
++    const bool told = sendCommand("show");
+     alog("%s: CarPlay asked on the screen (%s)", why, told ? "told" : "no session");
+     if (told) {
+         app->triggerEvent(kEvHold);
+@@ -282,6 +285,75 @@ bool onMenuFocus(void*, const bmw::Parcel& p) {
+     return true;
+ }
+ 
++// driving.gear + driving.speedActual: in reverse CarPlay steps aside for iDrive's camera / PDC (the sound goes on); out
++// of reverse it comes back once the car goes faster than kBackKmh, as iDrive's own camera closes. kReverseGear is what
++// AA-EntryNav saw on an F20; the log lines show this car's values.
++const int kReverseGear = 2;
++const int kBackKmh = 12;
++int g_gear = -1000;
++bool g_reverse = false;  // CarPlay told "reverse" and not yet "drive"
++bool onGearChanged(void*, const bmw::BasicString<unsigned short>& value) {
++    try {
++        char text[64];
++        narrow(value, text, sizeof(text));
++        int gear = -1;
++        for (size_t i = 0; text[i]; ++i) {
++            if (text[i] >= '0' && text[i] <= '9') {
++                gear = atoi(text + i);
++                break;
++            }
++        }
++        if (gear == g_gear) {
++            return true;
++        }
++        alog("CDS driving.gear = '%s' -> gear %d", text, gear);
++        g_gear = gear;
++        if (gear == kReverseGear && !g_reverse) {
++            g_reverse = true;
++            sendCommand("reverse");
++        }
++    } catch (abi::__forced_unwind&) {
++        throw;
++    } catch (...) {
++        alog("exception in onGearChanged");
++    }
++    return true;
++}
++
++bool onSpeedChanged(void*, const bmw::BasicString<unsigned short>& value) {
++    try {
++        char text[160];
++        narrow(value, text, sizeof(text));
++        static bool layoutLogged = false;
++        if (!layoutLogged) {  // the first value: its layout, to check the parse below on this car
++            layoutLogged = true;
++            alog("CDS driving.speedActual first value '%s'", text);
++        }
++        if (!g_reverse || g_gear == kReverseGear) {
++            return true;
++        }
++        const char* p = strstr(text, "\"speedActual\"");  // {"speedActual":N} (AA-EntryNav's cds_parse.hpp)
++        if (!p) {
++            return true;
++        }
++        p += 13;
++        while (*p == ' ' || *p == ':') {
++            ++p;
++        }
++        const int kmh = atoi(p);
++        if (kmh > kBackKmh) {
++            alog("CDS driving.speedActual = '%s': %d km/h out of reverse -> CarPlay back", text, kmh);
++            g_reverse = false;
++            sendCommand("drive");
++        }
++    } catch (abi::__forced_unwind&) {
++        throw;
++    } catch (...) {
++        alog("exception in onSpeedChanged");
++    }
++    return true;
++}
++
+ bool onBlankVisible(void*, const bmw::Parcel& p) {
+     try {
+         g_blankVisible = parcelBool(p);
+@@ -320,7 +392,8 @@ void statusRun(void*) {
+                 app->triggerEvent(kEvHold);
+             }
+             // CarPlay left the screen (its car icon, or the iPhone gone) while iDrive was on the blank page: the menu
+-            if (strcmp(state, "shown") && !strcmp(g_lastState, "shown") && g_blankVisible) {
++            // (not in reverse: the camera has the screen, and CarPlay comes back by itself)
++            if (strcmp(state, "shown") && !strcmp(g_lastState, "shown") && g_blankVisible && !g_reverse) {
+                 app->triggerEvent(kEvOpenMenu);
+             }
+             snprintf(g_lastState, sizeof(g_lastState), "%s", state);
+@@ -352,6 +425,8 @@ bool appOnInit(bmw::PluginApp* self) {
+         addAction(self, kActMini, &onMiniToggle);
+         addStateHandler(self, kMenuState, kHandlerFocus, &onMenuFocus);
+         addStateHandler(self, kBlankState, kHandlerVisible, &onBlankVisible);
++        addCdsHandler(self, "driving.gear", &onGearChanged);
++        addCdsHandler(self, "driving.speedActual", &onSpeedChanged);
+         g_initTime = monoSeconds();
+         bool ok = self->onInit();
+         g_runApp = self;
+@@ -437,6 +512,8 @@ void destroyApp(void* app) {
+             g_lastState[0] = '\0';
+             g_entryText = g_showText = g_stateText = 0;
+             g_startOnShown = g_miniShown = -1;
++            g_gear = -1000;
++            g_reverse = false;
+         }
+         deletePluginApp(app);
+     } catch (abi::__forced_unwind&) {
+diff --git a/src/cp_ui.c b/src/cp_ui.c
+index 54e1c21..ab054c0 100644
+--- a/src/cp_ui.c
++++ b/src/cp_ui.c
+@@ -6,7 +6,9 @@
+  * --ui DIR: what the iDrive plugin "Apple CarPlay" (Media menu, a separate program) and this program share, files only:
+  *   DIR/state    one word, written whole (rename): starting, shown (CarPlay's picture on the screen), hidden (the head
+  *                unit's own screen on top: the car icon); the supervisor writes idle when no session runs
+- *   DIR/control  a FIFO the plugin writes "show" into (opened by it without waiting): CarPlay back on the screen
++ *   DIR/control  a FIFO the plugin writes into (opened by it without waiting): "show" CarPlay back on the screen;
++ *                "reverse" (driving.gear R) CarPlay's picture, touches and controller off for iDrive's camera / PDC, the
++ *                iPhone not told (its sound and stream go on); "drive" (out of R) CarPlay back, if reverse hid it
+  * Nothing here waits for the plugin; the plugin never waits for this program.
+  */
+ #include "cp.h"
+@@ -27,6 +29,7 @@ static volatile int g_run;
+ static pthread_t g_thread;
+ static int g_thread_on;
+ static pthread_mutex_t g_m = PTHREAD_MUTEX_INITIALIZER;
++static int g_reverse_hid;   /* reverse took CarPlay off the screen: "drive" brings it back */
+ 
+ void ui_state(const char* word)
+ {
+@@ -81,6 +84,16 @@ static void* control_thread(void* arg)
+             if (!strcmp(line, "show")) {
+                 say("ui: the iDrive menu asks for CarPlay");
+                 airplay_screen_back();
++            } else if (!strcmp(line, "reverse")) {
++                g_reverse_hid = !screen_hidden();
++                say("ui: reverse gear: %s", g_reverse_hid ? "CarPlay hidden for the camera" : "CarPlay already hidden");
++                if (g_reverse_hid)
++                    screen_hide();
++            } else if (!strcmp(line, "drive")) {
++                say("ui: out of reverse: %s", g_reverse_hid ? "CarPlay shown again" : "CarPlay stays as it is");
++                if (g_reverse_hid)
++                    screen_show();
++                g_reverse_hid = 0;
+             } else if (line[0])
+                 say("ui: unknown command ignored");
+             have -= (size_t)(nl + 1 - line);
+-- 
+2.52.0
+

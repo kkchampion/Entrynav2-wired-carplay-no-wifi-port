@@ -1,0 +1,12 @@
+[Unit]
+Description=CarPlay turn-by-turn on the factory HUD (entry-carplay -> MOST 0x82)
+
+[Service]
+Type=simple
+Environment=LD_LIBRARY_PATH=/usr/lib:/usr/local/lib
+ExecStart=/opt/entry-carplay/entryevo-guidance-forwarder
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target

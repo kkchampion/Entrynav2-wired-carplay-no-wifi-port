@@ -1,0 +1,106 @@
+From 80c36c5f7c0031c5b5d7d83a2f325126b0bb08f5 Mon Sep 17 00:00:00 2001
+From: Ahmed Zukic <ahmed.zukic@kkc.ba>
+Date: Fri, 11 Dec 2026 16:05:51 +0100
+Subject: [PATCH 1/3] Car audio: answer RequestConnection, copy the audio
+ stream manager
+
+On a car without Wi-Fi (software 202003311616) --car-audio never got its
+routes: the car asked the source RequestConnection (AuxiliaryInput 0xce5,
+StartResultAck [handle][requester][connection][class]) and got an error,
+and the answer of the audio stream manager (0xF3.08 AUDIO_ALLOCATE 0x200)
+never reached the program.
+
+- answer RequestConnection with ResultAck [handle][requester][1], as the
+  factory CARPLAY does (CSimAuxiliaryInput::onRequestConnection_startResultAck,
+  RcvRequestConnection);
+- shadow 0xF3.08 so its AUDIO_ALLOCATE answers arrive, as for 0x03.00.
+
+Car 2026-12-11: 0x315 granted in under 1 s, music on the speakers with no
+underruns, 0x31A granted for the prompts, the radio built again at the end.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ src/cp_knob_evo.c   |  9 ++++++++-
+ src/cp_source_evo.c | 11 +++++++++++
+ 2 files changed, 19 insertions(+), 1 deletion(-)
+
+diff --git a/src/cp_knob_evo.c b/src/cp_knob_evo.c
+index 4e4e4b4..1bf9277 100644
+--- a/src/cp_knob_evo.c
++++ b/src/cp_knob_evo.c
+@@ -1,6 +1,7 @@
+ /* entry_carplay: the EntryEvo's iDrive controller to CarPlay (--knob), and a read-only look at it (--knob-probe).
+  * SPDX-License-Identifier: GPL-3.0-only
+  * Copyright (C) 2026 DeathWalkeR
++ * Modified 2026 (contribution): a copy of the audio stream manager F3.08 (its AUDIO_ALLOCATE answers).
+  *
+  * The controller is a MOST device (FBlock 0xE5). The head unit's vmostd hands copies of its status messages to any
+  * client that registers as a "shadow" of that FBlock; the BMW HMI keeps receiving everything, nothing is ever sent to
+@@ -556,7 +557,7 @@ static void* knob_thread(void* arg)
+ {
+     static const uint8_t INSTANCES[] = {0x01, 0x03, 0x05};   /* NavStartup 01, HmiMain3D 03 and 05 (Jiraiya43) */
+     uint8_t registered[3];
+-    int nreg = 0, fd = -1, older = 0, rc, cm_registered = 0;
++    int nreg = 0, fd = -1, older = 0, rc, cm_registered = 0, sasm_registered = 0;
+     long long table_at = 0;
+     unsigned i;
+     long long asked;
+@@ -583,6 +584,10 @@ static void* knob_thread(void* arg)
+             cm_registered = 1;
+         say("audio routes: table read: %s", get_fb(FB_CONNECTION_MASTER, 0x00, 0xc03, whole, 2) ? "refused" : "sent");
+         table_at = ms_now();
++        /* the audio stream manager's answers (AUDIO_ALLOCATE 0x200 for an Allocate of CarPlay's source): vmostd hands
++         * them only to a shadow of F3.08 (car 2026-12-11: no answer seen in 3 s without it, three times) */
++        sasm_registered = linked() && !V.shadow_register(0xf3, 0x08);
++        say("knob: copy of the audio stream manager (f3.08): %s", sasm_registered ? "on" : "refused");
+     }
+     if (nreg) {
+         static const uint16_t F[] = {0xc46, 0xc47, 0xc4f};
+@@ -644,6 +649,8 @@ static void* knob_thread(void* arg)
+             V.shadow_deregister(FB_CONTROLLER, registered[i]);
+     if (cm_registered && linked())
+         V.shadow_deregister(FB_CONNECTION_MASTER, 0x00);
++    if (sasm_registered && linked())
++        V.shadow_deregister(0xf3, 0x08);
+     if (linked())
+         V.disconnect();   /* once, and only while the library still holds the connection */
+     V.open = 0;
+diff --git a/src/cp_source_evo.c b/src/cp_source_evo.c
+index aa00a08..8dc0eb3 100644
+--- a/src/cp_source_evo.c
++++ b/src/cp_source_evo.c
+@@ -1,6 +1,7 @@
+ /* entry_carplay: CarPlay's sound source for the EntryEvo's car audio (vMOST), as the factory CARPLAY is one.
+  * SPDX-License-Identifier: GPL-3.0-only
+  * Copyright (C) 2026 DeathWalkeR
++ * Modified 2026 (contribution): RequestConnection 0xce5 answered as the factory CARPLAY does.
+  *
+  * Without Wi-Fi the factory CARPLAY does not run (CARPLAY.service: ConditionPathExists=/tmp/startup-mgr/wlan), and with
+  * it goes the source the car's ConnectionMaster connects to the speakers for CarPlay. What the factory CARPLAY does,
+@@ -49,6 +50,7 @@
+ #define F_BUILD 0x053
+ #define F_REMOVE 0x054
+ #define F_TABLE 0xc03
++#define F_REQCONN 0xce5     /* RequestConnection (BMW, read in the factory CARPLAY) */
+ #define OP_GET 0x1
+ #define OP_STARTRESULT 0x2
+ #define OP_STARTRESULTACK 0x6
+@@ -414,6 +416,15 @@ void source_message(const struct source_msg* m, long long now)
+             answer_error(m->addr, m->fkt, 0x04, 0, 0);   /* op type not available, as the factory stub does */
+             return;
+         }
++        /* RequestConnection 0xce5 (StartResultAck [handle][requester u16][connection u16][class]): the car asks the
++         * source to confirm the route it asked for (car 2026-12-11: after BuildHighSyncConnection 0x315, from 0x0100,
++         * "a6 01 ec 00 03 15 00"). Factory CARPLAY (CSimAuxiliaryInput::onRequestConnection_startResultAck ->
++         * RcvRequestConnection) answers ResultAck [handle][requester][1]; an error here left 0x315 never granted. */
++        if (m->fkt == F_REQCONN && m->op == OP_STARTRESULTACK && m->len >= 7) {
++            const uint8_t ok[5] = {m->data[0], m->data[1], m->data[2], m->data[3], 1};
++            put(m->addr, AUX_FB, AUX_INST, F_REQCONN, OP_RESULTACK, ok, 5);
++            return;
++        }
+         if (m->fkt == F_ALLOCATE && m->len >= 1)
+             allocate(m->addr, m->data[0], now);
+         else if (m->fkt == F_DEALLOCATE && m->len >= 1)
+-- 
+2.52.0
+
