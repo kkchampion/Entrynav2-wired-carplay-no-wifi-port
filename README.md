@@ -19,6 +19,7 @@ authors (see [Credits](#credits)). Our changes to it are also offered upstream a
 
 | | |
 |---|---|
+| Car | BMW X1 F48 |
 | Head unit | EntryNav2 / EntryEvo, TI Jacinto6, kernel 3.12.25, BusyBox 1.21 |
 | HMI software | `202003311616` |
 | Screen | 1280x480 touchscreen, 8.8 in (209 x 78 mm) |
