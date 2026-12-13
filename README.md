@@ -1,3 +1,5 @@
+![Wired CarPlay without Wi-Fi on a BMW EntryNav2](assets/banner.png)
+
 # Wired CarPlay on a BMW EntryNav2 without Wi-Fi
 
 How we got **wired (USB) Apple CarPlay** running on a BMW EntryNav2 (EntryEvo) head unit that has **no Wi-Fi
