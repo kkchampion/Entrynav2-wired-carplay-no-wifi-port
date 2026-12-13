@@ -2,7 +2,7 @@
 
 How we got **wired (USB) Apple CarPlay** running on a BMW EntryNav2 (EntryEvo) head unit that has **no Wi-Fi
 chip**, with sound through the car's speakers, steering-wheel keys, the iDrive controller, the reverse camera, and
-turn-by-turn arrows on the factory **head-up display**.
+turn-by-turn arrows and the playing track's title on the factory **head-up display**.
 
 This repository is a write-up plus our patches and install scripts. The CarPlay host itself is
 **[deathwalker80/entry-carplay](https://github.com/deathwalker80/entry-carplay)**; all credit for it goes to its
@@ -64,7 +64,7 @@ Most of the time went into understanding why the iPhone would not stay in CarPla
 
 ## What we fixed or added
 
-All five patches are in [`patches/entry-carplay/`](patches/entry-carplay) and apply on entry-carplay `main`
+All six patches are in [`patches/entry-carplay/`](patches/entry-carplay) and apply on entry-carplay `main`
 (`01822c6`) with `git am`.
 
 | # | Problem in the car | Fix |
@@ -74,6 +74,7 @@ All five patches are in [`patches/entry-carplay/`](patches/entry-carplay) and ap
 | 0003 | Picture stretched sideways | README: a 1280x480 screen needs `--width 1280 --height 480 --mm 209 78` (8.8 in, square pixels). |
 | 0004 | Reverse gear: CarPlay covered the camera | The iDrive plugin follows CDS `driving.gear` (reverse = 2) and `driving.speedActual`. In reverse it tells entry_carplay `reverse` (picture, touch and knob off, the iPhone keeps playing); out of reverse and above **12 km/h** (`kBackKmh`) it sends `drive` and CarPlay comes back. |
 | 0005 | HUD stayed empty | iAP2 route guidance (`0x5201` update, `0x5202` manoeuvre, `0x5204` lane) is also sent raw to UDP `127.0.0.1:42043` as `[u16 BE id][parameters]`. Fire-and-forget: nothing changes without a listener. |
+| 0006 | Skipping a track showed nothing on the HUD | iDrive asks the source for `CurrentAudioFileInfo 0xC9D` and shows the answer on the cluster's list and the HUD; entry_carplay never answered. Now the iAP2 now-playing title, artist and album are answered in the factory layout (`[00 01][01 2A]`, then three texts, each `[00]` UTF-16BE `[00 00]`, at most 60 units), and a new track is pushed to `0xFFFF` at most once a second while the music route is held. Host test: `src/test_fileinfo_host.c`. |
 
 Other things that made it work in our car:
 
@@ -93,7 +94,7 @@ Other things that made it work in our car:
 
 Plug the iPhone in: CarPlay comes up (about 60 s after the unit starts, so after an ignition cycle too). Touch,
 iDrive knob (turn, push, tilt, back), wheel arrows, music and navigation prompts through the speakers, the
-microphone, reverse camera, and Google Maps turn arrows + distance on the HUD all work. The car icon in CarPlay goes
+microphone, reverse camera, Google Maps turn arrows + distance on the HUD, and the track title on the HUD after a skip all work. The car icon in CarPlay goes
 back to iDrive; holding the iDrive controller 2 s brings CarPlay back.
 
 ## Install
